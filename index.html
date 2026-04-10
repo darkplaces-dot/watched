@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>PML Technologies V1</title>
+
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js"></script>
+
+<style>
+body {
+    margin:0;
+    background:black;
+    color:white;
+    font-family:'Space Grotesk';
+    overflow:hidden;
+}
+
+#mainPage { text-align:center; margin-top:20%; }
+
+#launchBox { display:inline-flex; border:1px solid white; }
+
+#launchBox input {
+    background:black; color:white; border:none; padding:10px; font-style:italic;
+}
+
+#launchBox button {
+    background:white; color:black; border:none; padding:10px; cursor:pointer;
+}
+
+#userBar { position:absolute; top:10px; left:10px; font-size:14px; }
+
+#togglePanel { position:absolute; left:10px; top:50%; cursor:pointer; }
+
+#sidePanel {
+    position:absolute; left:0; top:0;
+    width:300px; height:100%;
+    background:#111; padding:10px;
+    transform:translateX(-100%);
+    transition:0.3s;
+}
+
+#sidePanel.open { transform:translateX(0); }
+
+.result { cursor:pointer; margin:5px 0; }
+
+#nodePage, #fileViewer {
+    position:absolute;
+    width:100%;
+    height:100%;
+    background:black;
+    display:none;
+    padding:40px;
+    overflow:auto;
+}
+
+iframe {
+    width:100%;
+    height:80vh;
+    border:none;
+    box-shadow:0 0 20px #00ff00;
+}
+</style>
+</head>
+
+<body>
+
+<div id="mainPage">
+<h1>Lancer une recherche dans la base de fichiers</h1>
+
+<div id="launchBox">
+<input id="username" placeholder="Créer votre nom d’utilisateur">
+<button onclick="start()">Lancer</button>
+</div>
+</div>
+
+<div id="app" style="display:none;">
+
+<div id="userBar"></div>
+
+<div id="togglePanel">▶</div>
+
+<div id="sidePanel">
+<input id="searchInput" placeholder="Rechercher...">
+<div id="results"></div>
+</div>
+
+<canvas id="network"></canvas>
+
+</div>
+
+<div id="nodePage">
+<h2 id="nodeTitle"></h2>
+<div id="nodeFiles"></div>
+<button onclick="closeNode()">✖</button>
+</div>
+
+<div id="fileViewer">
+<h2 id="fileTitle"></h2>
+<div id="fileContent"></div>
+<button onclick="closeFile()">✖</button>
+</div>
+
+<script>
+
+// ================= DATA =================
+
+const nodes = [];
+
+for(let i=1;i<=100;i++){
+nodes.push({
+id:"NODE-"+i,
+password:"0000",
+attempts:0,
+files:[
+{ 
+name:"Rapport "+i, 
+content:"rapport",
+
+// 🔥 CHEMIN VERS TES DOSSIERS
+doc:"rapport"+i+"/"+i+".pdf"
+
+}
+]
+});
+}
+
+// positions
+nodes.forEach(n=>{
+n.pos={
+x:(Math.random()-0.5)*60,
+y:(Math.random()-0.5)*60,
+z:(Math.random()-0.5)*60
+};
+});
+
+// ================= START =================
+
+function start(){
+let name=username.value || "Anonyme";
+userBar.innerHTML=name+" • en ligne";
+
+mainPage.style.display="none";
+app.style.display="block";
+
+init3D();
+}
+
+// ================= PANEL =================
+
+togglePanel.onclick=()=>{
+sidePanel.classList.toggle("open");
+};
+
+// ================= SEARCH =================
+
+searchInput.oninput=(e)=>{
+let t=e.target.value.toLowerCase();
+results.innerHTML="";
+let found=false;
+
+nodes.forEach(n=>{
+n.files.forEach(f=>{
+if(f.content.includes(t)){
+found=true;
+
+let div=document.createElement("div");
+div.className="result";
+div.innerText="→ "+n.id+" : "+f.name;
+
+div.onclick=()=>zoomToNode(n);
+
+results.appendChild(div);
+}
+});
+});
+
+if(!found) results.innerHTML="Aucune proposition";
+};
+
+// ================= 3D =================
+
+let scene,camera,renderer,meshes=[],lines=[];
+let autoRotate=true;
+
+function init3D(){
+
+scene=new THREE.Scene();
+
+camera=new THREE.PerspectiveCamera(75,window.innerWidth/window.innerHeight,0.1,1000);
+camera.position.z=40;
+
+renderer=new THREE.WebGLRenderer({canvas:network, antialias:true});
+renderer.setSize(window.innerWidth,window.innerHeight);
+
+// nodes
+let geo=new THREE.SphereGeometry(0.3);
+let mat=new THREE.MeshBasicMaterial({color:0xffffff});
+
+nodes.forEach(n=>{
+let m=new THREE.Mesh(geo,mat);
+m.position.set(n.pos.x,n.pos.y,n.pos.z);
+m.userData=n;
+scene.add(m);
+meshes.push(m);
+});
+
+// 🔥 BRANCHES DENSES
+let lmat=new THREE.LineBasicMaterial({
+color:0xffffff,
+transparent:true,
+opacity:0.25
+});
+
+for(let i=0;i<nodes.length;i++){
+for(let j=i+1;j<nodes.length;j++){
+
+if(Math.random()<0.12){
+let g=new THREE.BufferGeometry().setFromPoints([
+new THREE.Vector3(nodes[i].pos.x,nodes[i].pos.y,nodes[i].pos.z),
+new THREE.Vector3(nodes[j].pos.x,nodes[j].pos.y,nodes[j].pos.z)
+]);
+
+let line=new THREE.Line(g,lmat);
+scene.add(line);
+lines.push(line);
+}
+}
+}
+
+// click
+let ray=new THREE.Raycaster();
+let mouse=new THREE.Vector2();
+
+window.addEventListener("click",(e)=>{
+mouse.x=(e.clientX/window.innerWidth)*2-1;
+mouse.y=-(e.clientY/window.innerHeight)*2+1;
+ray.setFromCamera(mouse,camera);
+let hit=ray.intersectObjects(meshes);
+if(hit.length>0) openNode(hit[0].object.userData);
+});
+
+// zoom souris
+window.addEventListener("wheel",(e)=>{
+camera.position.z += e.deltaY * 0.02;
+});
+
+// rotation
+let drag=false,px,py;
+
+window.onmousedown=e=>{drag=true;px=e.clientX;py=e.clientY;}
+window.onmouseup=()=>drag=false;
+
+window.onmousemove=e=>{
+if(!drag)return;
+scene.rotation.y+=(e.clientX-px)*0.005;
+scene.rotation.x+=(e.clientY-py)*0.005;
+px=e.clientX;py=e.clientY;
+};
+
+animate();
+}
+
+function animate(){
+requestAnimationFrame(animate);
+if(autoRotate) scene.rotation.y+=0.001;
+renderer.render(scene,camera);
+}
+
+// ================= NODE =================
+
+function openNode(node){
+
+let code=prompt("Code d'accès");
+
+// ✅ CODE SECRET
+if(code==="misérable"){
+
+lines.forEach(l=>l.material.color.set(0x00ff00));
+meshes.forEach(m=>m.material.color.set(0x00ff00));
+
+zoomToNode(node);
+return;
+}
+
+// ❌ FAUX CODE → rouge + reset
+if(code!==node.password){
+
+lines.forEach(l=>l.material.color.set(0xff0000));
+meshes.forEach(m=>m.material.color.set(0xff0000));
+
+setTimeout(()=>{
+lines.forEach(l=>l.material.color.set(0xffffff));
+meshes.forEach(m=>m.material.color.set(0xffffff));
+},5000);
+
+alert("Accès refusé");
+return;
+}
+
+zoomToNode(node);
+}
+
+// ================= ZOOM =================
+
+function zoomToNode(node){
+
+let i=0;
+let int=setInterval(()=>{
+
+camera.position.lerp(
+new THREE.Vector3(node.pos.x,node.pos.y,node.pos.z+2),
+0.1
+);
+
+i++;
+
+if(i>30){
+clearInterval(int);
+openNodePage(node);
+}
+
+},16);
+}
+
+// ================= DOSSIER =================
+
+function openNodePage(node){
+
+app.style.display="none";
+nodePage.style.display="block";
+
+nodeTitle.innerText="Dossier "+node.id;
+nodeFiles.innerHTML="";
+
+if(!node.files || node.files.length===0){
+nodeFiles.innerHTML="Aucun fichier";
+return;
+}
+
+node.files.forEach(f=>{
+let el=document.createElement("div");
+el.innerText="📄 "+f.name;
+el.onclick=()=>openFile(f);
+nodeFiles.appendChild(el);
+});
+}
+
+function closeNode(){
+nodePage.style.display="none";
+app.style.display="block";
+}
+
+// ================= FILE =================
+
+function openFile(file){
+
+nodePage.style.display="none";
+fileViewer.style.display="block";
+
+fileTitle.innerText=file.name;
+
+if(file.doc){
+fileContent.innerHTML = `<iframe src="${file.doc}"></iframe>`;
+}else{
+fileContent.innerText="Aucun document";
+}
+
+}
+
+function closeFile(){
+fileViewer.style.display="none";
+nodePage.style.display="block";
+}
+
+</script>
+
+</body>
+</html>
